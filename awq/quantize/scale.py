@@ -9,16 +9,27 @@ from transformers.models.llama.modeling_llama import LlamaRMSNorm
 from transformers.models.gemma.modeling_gemma import GemmaRMSNorm
 from transformers.models.gemma2.modeling_gemma2 import Gemma2RMSNorm
 from transformers.models.cohere.modeling_cohere import CohereLayerNorm
-from transformers.activations import NewGELUActivation, PytorchGELUTanh, GELUActivation
+from transformers.activations import NewGELUActivation, GELUActivation
+
+# Handle compatibility with different transformers versions
+try:
+    from transformers.activations import PytorchGELUTanh
+except ImportError:
+    try:
+        from transformers.activations import GELUTanh as PytorchGELUTanh
+    except ImportError:
+        PytorchGELUTanh = None
 
 allowed_norms = [nn.LayerNorm, LlamaRMSNorm, GemmaRMSNorm, Gemma2RMSNorm, CohereLayerNorm]
 allowed_act_fns = [
     nn.GELU,
     BloomGelu,
     NewGELUActivation,
-    PytorchGELUTanh,
     GELUActivation,
 ]
+# Only add PytorchGELUTanh if it's available
+if PytorchGELUTanh is not None:
+    allowed_act_fns.append(PytorchGELUTanh)
 
 
 @torch.no_grad()
