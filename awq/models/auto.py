@@ -42,6 +42,7 @@ AWQ_CAUSAL_LM_MODEL_MAP = {
     "internlm2": InternLM2AWQForCausalLM,
     "minicpm3": MiniCPM3AWQForCausalLM,
     "minicpmv": MiniCPMVAWQForCausalLM,
+    "minicpmo": MiniCPMOAWQForCausalLM,
     "qwen2_vl": Qwen2VLAWQForCausalLM,
     "qwen2_5_vl": Qwen2_5_VLAWQForCausalLM,
     "qwen2_5_omni": Qwen2_5_OmniAWQForConditionalGeneration
