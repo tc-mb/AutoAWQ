@@ -32,6 +32,7 @@ from .internlm2 import InternLM2AWQForCausalLM
 from .minicpm3 import MiniCPM3AWQForCausalLM
 from .minicpmv import MiniCPMVAWQForCausalLM
 from .minicpmo import MiniCPMOAWQForCausalLM
+from .minicpmv4_6 import MiniCPMV4_6AWQForCausalLM
 from .qwen2vl import Qwen2VLAWQForCausalLM
 from .qwen2_5_vl import Qwen2_5_VLAWQForCausalLM
 from .qwen2_5_omni import Qwen2_5_OmniAWQForConditionalGeneration

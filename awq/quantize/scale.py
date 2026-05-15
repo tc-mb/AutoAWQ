@@ -102,9 +102,11 @@ def scale_ln_fcs(ln: nn.Linear, fcs: List[nn.Linear], scales: torch.Tensor):
 
     scales = scales.to(ln.weight.device)
 
-    # GemmaRMSNorm is different from Llama's in that it multiplies
-    # (1 + weight) to the output, instead of just weight.
-    if isinstance(ln, GemmaRMSNorm) or isinstance(ln, Gemma2RMSNorm):
+    # Some norms multiply (1 + weight) instead of just weight (e.g. Gemma, Qwen3_5).
+    # For these, the correct transform is: weight_new = (1 + weight) / scales - 1
+    _offset_norms = (GemmaRMSNorm, Gemma2RMSNorm)
+    _cls_name = type(ln).__name__
+    if isinstance(ln, _offset_norms) or _cls_name in ("Qwen3_5RMSNorm",):
         ln.weight += 1
         ln.weight.div_(scales)
         ln.weight -= 1

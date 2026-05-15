@@ -1,4 +1,6 @@
+import gc
 import tqdm
+import torch.nn as nn
 from typing import List, Tuple
 from .base import BaseAWQForCausalLM
 from transformers.models.qwen3.modeling_qwen3 import (
@@ -9,6 +11,13 @@ from awq.utils.fused_utils import fuse_qkv
 from awq.modules.fused.block import QwenBlock
 from awq.modules.fused.model import LlamaLikeModel
 from awq.modules.fused.norm import FasterTransformerRMSNorm
+from awq.modules.linear import (
+    WQLinear_GEMM,
+    WQLinear_GEMV,
+    WQLinear_Marlin,
+    WQLinear_GEMVFast,
+)
+from awq.utils.module import get_named_linears, set_op_by_name
 
 
 class MiniCPMOAWQForCausalLM(BaseAWQForCausalLM):
@@ -17,8 +26,6 @@ class MiniCPMOAWQForCausalLM(BaseAWQForCausalLM):
 
     def forward(self, *args, **kwargs):
         """Override forward to use llm directly for quantization."""
-        # During quantization, we only need to quantize the LLM part
-        # So we forward through llm directly instead of the full model
         if hasattr(self.model, 'llm'):
             return self.model.llm(*args, **kwargs)
         else:
@@ -26,16 +33,12 @@ class MiniCPMOAWQForCausalLM(BaseAWQForCausalLM):
 
     def quantize(self, *args, **kwargs):
         """Override quantize to use llm model instead of full model."""
-        # Save original model
         original_model = self.model
-        # Temporarily replace model with llm for quantization
         if hasattr(self.model, 'llm'):
             self.model = self.model.llm
         try:
-            # Call parent quantize method
             result = super().quantize(*args, **kwargs)
         finally:
-            # Restore original model
             self.model = original_model
         return result
 
@@ -43,6 +46,49 @@ class MiniCPMOAWQForCausalLM(BaseAWQForCausalLM):
     def fuse_layers(model):
         fuser = MiniCPMOFuser(model)
         fuser.fuse_transformer()
+
+    # 重写基类方法：基类只替换 LLM 的 Linear，这里额外把 TTS 的 Linear 也替换为量化版本，
+    # 否则加载含 TTS 量化权重的 checkpoint 时会因 shape 不匹配而报错。
+    def _load_quantized_modules(
+        self, model, quant_config, version, use_exllama, use_exllama_v2, use_ipex=False
+    ):
+        # 基类只处理 LLM 层
+        BaseAWQForCausalLM._load_quantized_modules(
+            self, model, quant_config, version, use_exllama, use_exllama_v2, use_ipex
+        )
+
+        # 额外处理 TTS 模块中的量化层（基类不覆盖）
+        modules_to_not_convert = quant_config.modules_to_not_convert or []
+        if "tts" in modules_to_not_convert or not hasattr(model, 'tts'):
+            return
+
+        pack_num = 32 // quant_config.w_bit
+        tts_module = model.tts
+        named_linears = get_named_linears(tts_module)
+
+        q_linear_module_map = {
+            "gemm": WQLinear_GEMM,
+            "gemv": WQLinear_GEMV,
+            "gemv_fast": WQLinear_GEMVFast,
+            "marlin": WQLinear_Marlin,
+        }
+        q_linear_module = q_linear_module_map.get(version, WQLinear_GEMM)
+
+        # 将 TTS 中符合条件的 Linear 替换为量化的 WQLinear
+        for name, module in named_linears.items():
+            if any(skip in name for skip in modules_to_not_convert):
+                continue
+            if module.in_features % quant_config.q_group_size != 0:
+                continue
+            if module.out_features % pack_num != 0:
+                continue
+
+            q_linear = q_linear_module.from_linear(
+                module, quant_config.w_bit, quant_config.q_group_size, True
+            )
+            set_op_by_name(tts_module, name, q_linear)
+
+        gc.collect()
 
     @staticmethod
     def get_model_layers(model):
